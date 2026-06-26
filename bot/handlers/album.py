@@ -103,7 +103,7 @@ async def show_album(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
         keyboard.append(number_buttons)
         
         # Кнопка продажи дубликатов
-        keyboard.append([InlineKeyboardButton("💰 Продать дубликаты", callback_data="sell_duplicates_menu")])
+        keyboard.append([InlineKeyboardButton("💰 Продать дубликаты", callback_data="sell_duplicates_menu|0")])
         
         keyboard.append([InlineKeyboardButton("🏠 В меню", callback_data="main_menu")])
         
@@ -165,11 +165,6 @@ async def album_navigation(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         
         if action.startswith("album_card_"):
             print("🟣 Это карточка! Пропускаем для show_card_by_number")
-            return
-        
-        if action.startswith("sell_duplicates"):
-            print("🟣 Это продажа дубликатов!")
-            await sell_duplicates_menu(update, context)
             return
         
         await query.answer()
@@ -312,10 +307,16 @@ async def sell_duplicates_menu(update: Update, context: ContextTypes.DEFAULT_TYP
     
     reply_markup = InlineKeyboardMarkup(keyboard)
     
-    if query:
-        await query.edit_message_text(text, reply_markup=reply_markup, parse_mode="Markdown")
-    else:
-        await update.message.reply_text(text, reply_markup=reply_markup, parse_mode="Markdown")
+    try:
+        if query:
+            await query.edit_message_text(text, reply_markup=reply_markup, parse_mode="Markdown")
+        else:
+            await update.message.reply_text(text, reply_markup=reply_markup, parse_mode="Markdown")
+    except Exception as e:
+        if "Message is not modified" in str(e):
+            await query.answer("Уже на этой странице")
+        else:
+            raise e
 
 
 async def sell_duplicates_card(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -384,7 +385,13 @@ async def sell_duplicates_card(update: Update, context: ContextTypes.DEFAULT_TYP
         ]
     ]
     
-    await query.edit_message_text(text, reply_markup=InlineKeyboardMarkup(keyboard), parse_mode="Markdown")
+    try:
+        await query.edit_message_text(text, reply_markup=InlineKeyboardMarkup(keyboard), parse_mode="Markdown")
+    except Exception as e:
+        if "Message is not modified" in str(e):
+            await query.answer("Уже на этой странице")
+        else:
+            raise e
 
 
 async def sell_duplicates_confirm(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -457,7 +464,13 @@ async def sell_duplicates_confirm(update: Update, context: ContextTypes.DEFAULT_
     
     keyboard = [[InlineKeyboardButton("🔙 Назад к дубликатам", callback_data="sell_duplicates_menu|0")]]
     
-    await query.edit_message_text(text, reply_markup=InlineKeyboardMarkup(keyboard), parse_mode="Markdown")
+    try:
+        await query.edit_message_text(text, reply_markup=InlineKeyboardMarkup(keyboard), parse_mode="Markdown")
+    except Exception as e:
+        if "Message is not modified" in str(e):
+            await query.answer("Уже на этой странице")
+        else:
+            raise e
 
 
 async def sell_duplicates_all(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -508,7 +521,13 @@ async def sell_duplicates_all(update: Update, context: ContextTypes.DEFAULT_TYPE
         ]
     ]
     
-    await query.edit_message_text(text, reply_markup=InlineKeyboardMarkup(keyboard), parse_mode="Markdown")
+    try:
+        await query.edit_message_text(text, reply_markup=InlineKeyboardMarkup(keyboard), parse_mode="Markdown")
+    except Exception as e:
+        if "Message is not modified" in str(e):
+            await query.answer("Уже на этой странице")
+        else:
+            raise e
 
 
 async def sell_duplicates_all_confirm(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -563,7 +582,13 @@ async def sell_duplicates_all_confirm(update: Update, context: ContextTypes.DEFA
     
     keyboard = [[InlineKeyboardButton("🔙 Назад к дубликатам", callback_data="sell_duplicates_menu|0")]]
     
-    await query.edit_message_text(text, reply_markup=InlineKeyboardMarkup(keyboard), parse_mode="Markdown")
+    try:
+        await query.edit_message_text(text, reply_markup=InlineKeyboardMarkup(keyboard), parse_mode="Markdown")
+    except Exception as e:
+        if "Message is not modified" in str(e):
+            await query.answer("Уже на этой странице")
+        else:
+            raise e
 
 
 async def show_card_by_number(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -619,11 +644,10 @@ async def show_card_by_number(update: Update, context: ContextTypes.DEFAULT_TYPE
                     print(f"✅ Карточка создана")
                 
                 duplicate_text = ""
+                keyboard = []
+                
                 if duplicates > 1:
                     duplicate_text = f"\n🔄 Дубликатов: {duplicates} шт."
-                
-                keyboard = []
-                if duplicates > 1:
                     keyboard.append([
                         InlineKeyboardButton(
                             "💰 Продать дубликаты",
