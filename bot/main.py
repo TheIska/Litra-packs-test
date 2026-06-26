@@ -111,11 +111,11 @@ def main():
     app.add_handler(CallbackQueryHandler(show_album, pattern="^album$"))
 
     # ========== ПРОДАЖА ДУБЛИКАТОВ ==========
-    app.add_handler(CallbackQueryHandler(sell_duplicates_menu, pattern="^sell_duplicates_menu"))
-    app.add_handler(CallbackQueryHandler(sell_duplicates_card, pattern="^sell_duplicates_card"))
-    app.add_handler(CallbackQueryHandler(sell_duplicates_confirm, pattern="^sell_duplicates_confirm"))
-    app.add_handler(CallbackQueryHandler(sell_duplicates_all, pattern="^sell_duplicates_all$"))
-    app.add_handler(CallbackQueryHandler(sell_duplicates_all_confirm, pattern="^sell_duplicates_all_confirm$"))
+    app.add_handler(CallbackQueryHandler(sell_duplicates_menu, pattern="sell_duplicates_menu"))
+    app.add_handler(CallbackQueryHandler(sell_duplicates_card, pattern="sell_duplicates_card"))
+    app.add_handler(CallbackQueryHandler(sell_duplicates_confirm, pattern="sell_duplicates_confirm"))
+    app.add_handler(CallbackQueryHandler(sell_duplicates_all, pattern="sell_duplicates_all"))
+    app.add_handler(CallbackQueryHandler(sell_duplicates_all_confirm, pattern="sell_duplicates_all_confirm"))
 
     # ========== ДРУЗЬЯ ==========
     app.add_handler(CallbackQueryHandler(friends_menu, pattern="^friends_menu$"))
