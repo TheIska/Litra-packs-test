@@ -6,13 +6,14 @@ from ..utils.image_generator import create_hero_card
 import logging
 import traceback
 import json
+import sqlite3
+import asyncio
 
 logger = logging.getLogger(__name__)
 
 CARDS_PER_PAGE = 8
 DUPLICATES_PER_PAGE = 5
 
-# Цена продажи дубликата в зависимости от редкости
 DUPLICATE_PRICES = {
     "легендарный": 500,
     "эпический": 150,
@@ -102,9 +103,7 @@ async def show_album(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
                 number_buttons.append(InlineKeyboardButton(str(num), callback_data=f"album_goto_{num}"))
         keyboard.append(number_buttons)
         
-        # Кнопка продажи дубликатов
         keyboard.append([InlineKeyboardButton("💰 Продать дубликаты", callback_data="sell_duplicates_menu|0")])
-        
         keyboard.append([InlineKeyboardButton("🏠 В меню", callback_data="main_menu")])
         
         reply_markup = InlineKeyboardMarkup(keyboard)
@@ -199,15 +198,12 @@ async def sell_duplicates_menu(update: Update, context: ContextTypes.DEFAULT_TYP
     user_id = update.effective_user.id
     chat_id = query.message.chat_id if query else update.effective_chat.id
     
-    # Получаем данные из callback
     data = query.data if query else ""
     parts = data.split("|") if data else []
     
-    # Страница (по умолчанию 0)
     page = int(parts[1]) if len(parts) > 1 else context.user_data.get('duplicates_page', 0)
     context.user_data['duplicates_page'] = page
     
-    # Получаем все карты с дубликатами
     collection = get_collection_with_duplicates(user_id)
     cards_with_duplicates = []
     total_duplicates = 0
@@ -232,7 +228,6 @@ async def sell_duplicates_menu(update: Update, context: ContextTypes.DEFAULT_TYP
             total_duplicates += sell_count
             total_coins += sell_count * price
     
-    # Сортируем по редкости (сначала легендарные)
     rarity_order = {"легендарный": 0, "эпический": 1, "редкий": 2, "обычный": 3}
     cards_with_duplicates.sort(key=lambda x: rarity_order.get(x['rarity'], 4))
     
@@ -245,13 +240,11 @@ async def sell_duplicates_menu(update: Update, context: ContextTypes.DEFAULT_TYP
             await update.message.reply_text(text, reply_markup=InlineKeyboardMarkup(keyboard))
         return
     
-    # Пагинация
     total_pages = (len(cards_with_duplicates) - 1) // DUPLICATES_PER_PAGE + 1
     start_idx = page * DUPLICATES_PER_PAGE
     end_idx = min(start_idx + DUPLICATES_PER_PAGE, len(cards_with_duplicates))
     page_cards = cards_with_duplicates[start_idx:end_idx]
     
-    # Создаём текст с ценами за редкость
     price_text = "💎 *Цены за дубликат:*\n"
     price_text += f"👑 Легендарный: {DUPLICATE_PRICES['легендарный']} монет\n"
     price_text += f"💜 Эпический: {DUPLICATE_PRICES['эпический']} монет\n"
@@ -285,7 +278,6 @@ async def sell_duplicates_menu(update: Update, context: ContextTypes.DEFAULT_TYP
             )
         ])
     
-    # Навигация
     nav_buttons = []
     if page > 0:
         nav_buttons.append(InlineKeyboardButton("◀️", callback_data=f"sell_duplicates_menu|{page - 1}"))
@@ -294,7 +286,6 @@ async def sell_duplicates_menu(update: Update, context: ContextTypes.DEFAULT_TYP
     if nav_buttons:
         keyboard.append(nav_buttons)
     
-    # Кнопка "Продать всё"
     if total_duplicates > 0:
         keyboard.append([
             InlineKeyboardButton(
@@ -330,7 +321,6 @@ async def sell_duplicates_card(update: Update, context: ContextTypes.DEFAULT_TYP
     user_id = update.effective_user.id
     chat_id = query.message.chat_id
     
-    # Получаем номер карты
     parts = query.data.split("|")
     if len(parts) < 2:
         await query.edit_message_text("❌ Ошибка! Попробуйте снова.")
@@ -342,7 +332,6 @@ async def sell_duplicates_card(update: Update, context: ContextTypes.DEFAULT_TYP
         await query.edit_message_text("❌ Ошибка! Попробуйте снова.")
         return
     
-    # Получаем карту из коллекции
     collection = get_collection_with_duplicates(user_id)
     card = None
     for hero in collection:
@@ -364,7 +353,6 @@ async def sell_duplicates_card(update: Update, context: ContextTypes.DEFAULT_TYP
     sell_count = duplicates - 1
     total = sell_count * price
     
-    # Подтверждение
     text = (
         f"⚠️ *Подтверждение продажи*\n\n"
         f"🎴 Карта: *{card.get('name')}*\n"
@@ -403,7 +391,6 @@ async def sell_duplicates_confirm(update: Update, context: ContextTypes.DEFAULT_
         print(f"❌ Ошибка при answer: {e}")
     
     user_id = update.effective_user.id
-    chat_id = query.message.chat_id
     
     parts = query.data.split("|")
     if len(parts) < 2:
@@ -416,7 +403,6 @@ async def sell_duplicates_confirm(update: Update, context: ContextTypes.DEFAULT_
         await query.edit_message_text("❌ Ошибка! Попробуйте снова.")
         return
     
-    # Получаем карту из коллекции
     collection = get_collection_with_duplicates(user_id)
     card = None
     for hero in collection:
@@ -438,18 +424,26 @@ async def sell_duplicates_confirm(update: Update, context: ContextTypes.DEFAULT_
     sell_count = duplicates - 1
     total = sell_count * price
     
-    # Продаём дубликаты
-    conn = get_connection()
-    c = conn.cursor()
+    max_retries = 5
+    for attempt in range(max_retries):
+        try:
+            conn = get_connection()
+            c = conn.cursor()
+            
+            c.execute(
+                "UPDATE collection SET duplicates = 1 WHERE user_id = ? AND card_number = ?",
+                (user_id, card_number)
+            )
+            conn.commit()
+            conn.close()
+            break
+        except sqlite3.OperationalError as e:
+            if "database is locked" in str(e) and attempt < max_retries - 1:
+                await asyncio.sleep(0.5 * (attempt + 1))
+                continue
+            raise e
     
-    c.execute(
-        "UPDATE collection SET duplicates = 1 WHERE user_id = ? AND card_number = ?",
-        (user_id, card_number)
-    )
     add_coins(user_id, total)
-    
-    conn.commit()
-    conn.close()
     
     user = get_user(user_id)
     
@@ -545,27 +539,37 @@ async def sell_duplicates_all_confirm(update: Update, context: ContextTypes.DEFA
     total_coins = 0
     sold_cards = []
     
-    conn = get_connection()
-    c = conn.cursor()
-    
-    for hero in collection:
-        duplicates = hero.get('duplicates', 1)
-        if duplicates > 1:
-            rarity = hero.get('rarity', 'обычный')
-            price = DUPLICATE_PRICES.get(rarity, 20)
-            sell_count = duplicates - 1
-            total_duplicates += sell_count
-            total_coins += sell_count * price
-            sold_cards.append(f"{hero.get('name')} (x{duplicates} → 1)")
+    max_retries = 5
+    for attempt in range(max_retries):
+        try:
+            conn = get_connection()
+            c = conn.cursor()
             
-            c.execute(
-                "UPDATE collection SET duplicates = 1 WHERE user_id = ? AND card_number = ?",
-                (user_id, hero.get('card_number', 0))
-            )
+            for hero in collection:
+                duplicates = hero.get('duplicates', 1)
+                if duplicates > 1:
+                    rarity = hero.get('rarity', 'обычный')
+                    price = DUPLICATE_PRICES.get(rarity, 20)
+                    sell_count = duplicates - 1
+                    total_duplicates += sell_count
+                    total_coins += sell_count * price
+                    sold_cards.append(f"{hero.get('name')} (x{duplicates} → 1)")
+                    
+                    c.execute(
+                        "UPDATE collection SET duplicates = 1 WHERE user_id = ? AND card_number = ?",
+                        (user_id, hero.get('card_number', 0))
+                    )
+            
+            conn.commit()
+            conn.close()
+            break
+        except sqlite3.OperationalError as e:
+            if "database is locked" in str(e) and attempt < max_retries - 1:
+                await asyncio.sleep(0.5 * (attempt + 1))
+                continue
+            raise e
     
     add_coins(user_id, total_coins)
-    conn.commit()
-    conn.close()
     
     user = get_user(user_id)
     
