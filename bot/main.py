@@ -1,6 +1,8 @@
 import logging
-import asyncio
+import os
 from telegram.ext import Application, CommandHandler, CallbackQueryHandler, MessageHandler, filters
+from telegram import Update
+from telegram.ext import ContextTypes
 from .config import BOT_TOKEN
 from .database import init_db, migrate_db
 from .handlers.start import (
@@ -51,7 +53,24 @@ def main():
     init_db()
     migrate_db()
 
+    # Создаём приложение
     app = Application.builder().token(BOT_TOKEN).build()
+
+    # ========== НАСТРОЙКА ПРОКСИ ==========
+    # Раскомментируй нужную строку и вставь свои данные
+    
+    # Для SOCKS5 прокси (например, Tor)
+    # proxy_url = "socks5://127.0.0.1:9050"
+    
+    # Для HTTP/HTTPS прокси
+    # proxy_url = "http://user:pass@proxy_ip:port"
+    # proxy_url = "http://proxy_ip:port"
+    
+    # Если прокси не нужен — закомментируй следующие строки
+    # proxy_url = os.getenv("PROXY_URL")
+    # if proxy_url:
+    #     app.bot.request = app.bot.request.with_proxy(proxy_url)
+    #     logging.info(f"✅ Прокси настроен: {proxy_url}")
 
     # ========== КОМАНДЫ ==========
     app.add_handler(CommandHandler("start", start))
@@ -123,7 +142,7 @@ def main():
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, forward_to_admin))
 
     print("🤖 Бот запущен!")
-    asyncio.run(app.run_polling())
+    app.run_polling()
 
 if __name__ == "__main__":
     main()
