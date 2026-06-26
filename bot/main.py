@@ -28,7 +28,12 @@ from .handlers.album import (
     show_album, 
     album_navigation, 
     show_card_by_number,
-    album_back
+    album_back,
+    sell_duplicates_menu,
+    sell_duplicates_card,
+    sell_duplicates_confirm,
+    sell_duplicates_all,
+    sell_duplicates_all_confirm,
 )
 from .handlers.duel import (
     duel_command,
@@ -53,9 +58,6 @@ def main():
     init_db()
     migrate_db()
 
-    # Создаём приложение
-    app = Application.builder().token(BOT_TOKEN).build()
-
     # ========== НАСТРОЙКА ПРОКСИ ==========
     # Раскомментируй нужную строку и вставь свои данные
     
@@ -66,11 +68,16 @@ def main():
     # proxy_url = "http://user:pass@proxy_ip:port"
     # proxy_url = "http://proxy_ip:port"
     
-    # Если прокси не нужен — закомментируй следующие строки
+    # Или из переменных окружения
     # proxy_url = os.getenv("PROXY_URL")
+
+    # Создаём приложение
+    app = Application.builder().token(BOT_TOKEN).build()
+    
+    # Применяем прокси (если указан)
     # if proxy_url:
     #     app.bot.request = app.bot.request.with_proxy(proxy_url)
-    #     logging.info(f"✅ Прокси настроен: {proxy_url}")
+    #     print(f"✅ Прокси настроен: {proxy_url}")
 
     # ========== КОМАНДЫ ==========
     app.add_handler(CommandHandler("start", start))
@@ -102,6 +109,13 @@ def main():
     app.add_handler(CallbackQueryHandler(album_back, pattern="^album_back$"))
     app.add_handler(CallbackQueryHandler(album_navigation, pattern="^album_"))
     app.add_handler(CallbackQueryHandler(show_album, pattern="^album$"))
+
+    # ========== ПРОДАЖА ДУБЛИКАТОВ ==========
+    app.add_handler(CallbackQueryHandler(sell_duplicates_menu, pattern="^sell_duplicates_menu"))
+    app.add_handler(CallbackQueryHandler(sell_duplicates_card, pattern="^sell_duplicates_card"))
+    app.add_handler(CallbackQueryHandler(sell_duplicates_confirm, pattern="^sell_duplicates_confirm"))
+    app.add_handler(CallbackQueryHandler(sell_duplicates_all, pattern="^sell_duplicates_all$"))
+    app.add_handler(CallbackQueryHandler(sell_duplicates_all_confirm, pattern="^sell_duplicates_all_confirm$"))
 
     # ========== ДРУЗЬЯ ==========
     app.add_handler(CallbackQueryHandler(friends_menu, pattern="^friends_menu$"))
