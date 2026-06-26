@@ -1,23 +1,18 @@
-# bot/database.py - полный код с системой друзей
-
 import sqlite3
 import json
 import os
 from datetime import datetime, timedelta
-from typing import Dict, Optional, Any
+from typing import Dict, Optional, Any, List
 
-# Путь к базе данных
 DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'data', 'bot_data.db')
 
 def get_connection():
-    """Возвращает соединение с базой данных"""
     db_dir = os.path.dirname(DB_PATH)
     if not os.path.exists(db_dir):
         os.makedirs(db_dir, exist_ok=True)
     return sqlite3.connect(DB_PATH)
 
 def init_db():
-    """Создаёт таблицы, если их нет"""
     conn = get_connection()
     c = conn.cursor()
     
@@ -45,6 +40,7 @@ def init_db():
             hero_data TEXT,
             obtained_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             card_number INTEGER DEFAULT 0,
+            duplicates INTEGER DEFAULT 1,
             FOREIGN KEY(user_id) REFERENCES users(user_id),
             UNIQUE(user_id, hero_key)
         )
@@ -67,7 +63,6 @@ def init_db():
     print(f"✅ База данных инициализирована: {DB_PATH}")
 
 def migrate_db():
-    """Добавляет недостающие колонки"""
     conn = get_connection()
     c = conn.cursor()
     
@@ -95,6 +90,10 @@ def migrate_db():
         c.execute("ALTER TABLE collection ADD COLUMN card_number INTEGER DEFAULT 0")
         print("✅ Добавлена колонка card_number в collection")
     
+    if "duplicates" not in collection_columns:
+        c.execute("ALTER TABLE collection ADD COLUMN duplicates INTEGER DEFAULT 1")
+        print("✅ Добавлена колонка duplicates в collection")
+    
     # Проверяем колонки friends
     c.execute("PRAGMA table_info(friends)")
     friends_columns = [col[1] for col in c.fetchall()]
@@ -114,9 +113,9 @@ def migrate_db():
     
     conn.commit()
     conn.close()
+    print("✅ Миграция БД завершена")
 
 def get_user(user_id: int) -> Dict[str, Any]:
-    """Возвращает данные пользователя"""
     conn = get_connection()
     c = conn.cursor()
     
@@ -169,7 +168,6 @@ def get_user(user_id: int) -> Dict[str, Any]:
     return result
 
 def update_user(user_id: int, **kwargs) -> None:
-    """Обновляет поля пользователя"""
     if not kwargs:
         return
     
@@ -182,22 +180,21 @@ def update_user(user_id: int, **kwargs) -> None:
     conn.close()
 
 def get_collection(user_id: int) -> Dict[str, Dict]:
-    """Возвращает коллекцию героев пользователя"""
     conn = get_connection()
     c = conn.cursor()
-    c.execute("SELECT hero_key, hero_data, card_number FROM collection WHERE user_id = ?", (user_id,))
+    c.execute("SELECT hero_key, hero_data, card_number, duplicates FROM collection WHERE user_id = ?", (user_id,))
     rows = c.fetchall()
     print(f"🔍 get_collection: найдено {len(rows)} записей для user {user_id}")
     result = {}
-    for key, data, number in rows:
+    for key, data, number, duplicates in rows:
         hero = json.loads(data)
         hero['card_number'] = number or 0
+        hero['duplicates'] = duplicates or 1
         result[key] = hero
     conn.close()
     return result
 
 def add_hero_to_collection(user_id: int, hero: Dict) -> None:
-    """Добавляет героя в коллекцию"""
     hero_key = f"{hero['author']} – {hero['name']}"
     hero_number = hero.get('card_number', 0)
     
@@ -206,16 +203,57 @@ def add_hero_to_collection(user_id: int, hero: Dict) -> None:
     conn = get_connection()
     c = conn.cursor()
     
+    # Проверяем, есть ли уже такая карта
     c.execute(
-        "INSERT OR REPLACE INTO collection (user_id, hero_key, hero_data, card_number) VALUES (?, ?, ?, ?)",
-        (user_id, hero_key, json.dumps(hero, ensure_ascii=False), hero_number)
+        "SELECT id, duplicates FROM collection WHERE user_id = ? AND hero_key = ?",
+        (user_id, hero_key)
     )
+    row = c.fetchone()
+    
+    if row:
+        # Карта уже есть — увеличиваем дубликаты
+        card_id = row[0]
+        new_duplicates = row[1] + 1
+        c.execute(
+            "UPDATE collection SET duplicates = ?, obtained_at = CURRENT_TIMESTAMP WHERE id = ?",
+            (new_duplicates, card_id)
+        )
+        print(f"🔄 Дубликат: {hero_key} теперь {new_duplicates} шт.")
+    else:
+        # Новая карта
+        c.execute(
+            "INSERT INTO collection (user_id, hero_key, hero_data, card_number, duplicates) VALUES (?, ?, ?, ?, 1)",
+            (user_id, hero_key, json.dumps(hero, ensure_ascii=False), hero_number)
+        )
+        print(f"✅ Новая карта: {hero_key}")
+    
     conn.commit()
     conn.close()
-    print(f"✅ Герой сохранён в БД")
+
+def get_duplicates_count(user_id: int, hero_key: str) -> int:
+    conn = get_connection()
+    c = conn.cursor()
+    c.execute("SELECT duplicates FROM collection WHERE user_id = ? AND hero_key = ?", (user_id, hero_key))
+    row = c.fetchone()
+    conn.close()
+    return row[0] if row else 0
+
+def get_collection_with_duplicates(user_id: int) -> List[Dict]:
+    conn = get_connection()
+    c = conn.cursor()
+    c.execute("SELECT hero_key, hero_data, card_number, duplicates FROM collection WHERE user_id = ? ORDER BY card_number", (user_id,))
+    rows = c.fetchall()
+    result = []
+    for key, data, number, duplicates in rows:
+        hero = json.loads(data)
+        hero['card_number'] = number or 0
+        hero['duplicates'] = duplicates or 1
+        hero['hero_key'] = key
+        result.append(hero)
+    conn.close()
+    return result
 
 def update_last_free_pack(user_id: int, timestamp: datetime) -> None:
-    """Обновляет время последнего бесплатного пака"""
     conn = get_connection()
     c = conn.cursor()
     c.execute("UPDATE users SET last_free_pack = ? WHERE user_id = ?", (timestamp.isoformat(), user_id))
@@ -223,7 +261,6 @@ def update_last_free_pack(user_id: int, timestamp: datetime) -> None:
     conn.close()
 
 def update_duel_stats(user_id: int, win: bool) -> None:
-    """Обновляет статистику дуэлей"""
     conn = get_connection()
     c = conn.cursor()
     if win:
@@ -234,7 +271,6 @@ def update_duel_stats(user_id: int, win: bool) -> None:
     conn.close()
 
 def get_opponent(user_id: int) -> Optional[int]:
-    """Находит случайного соперника для дуэли"""
     conn = get_connection()
     c = conn.cursor()
     c.execute("SELECT user_id FROM users WHERE user_id != ? ORDER BY RANDOM() LIMIT 1", (user_id,))
@@ -243,7 +279,6 @@ def get_opponent(user_id: int) -> Optional[int]:
     return row[0] if row else None
 
 def get_all_users() -> list:
-    """Возвращает список всех пользователей"""
     conn = get_connection()
     c = conn.cursor()
     c.execute("SELECT user_id FROM users")
@@ -252,7 +287,6 @@ def get_all_users() -> list:
     return [{"user_id": row[0]} for row in rows]
 
 def get_user_by_id(user_id: int) -> Optional[Dict[str, Any]]:
-    """Возвращает данные пользователя по ID"""
     conn = get_connection()
     c = conn.cursor()
     c.execute("""
@@ -277,7 +311,6 @@ def get_user_by_id(user_id: int) -> Optional[Dict[str, Any]]:
     return None
 
 def add_coins(user_id: int, amount: int) -> None:
-    """Добавляет монеты пользователю"""
     conn = get_connection()
     c = conn.cursor()
     c.execute("UPDATE users SET coins = coins + ? WHERE user_id = ?", (amount, user_id))
@@ -285,7 +318,6 @@ def add_coins(user_id: int, amount: int) -> None:
     conn.close()
 
 def spend_coins(user_id: int, amount: int) -> bool:
-    """Списывает монеты, возвращает True если успешно"""
     conn = get_connection()
     c = conn.cursor()
     c.execute("SELECT coins FROM users WHERE user_id = ?", (user_id,))
@@ -299,7 +331,6 @@ def spend_coins(user_id: int, amount: int) -> bool:
     return False
 
 def get_leaderboard(limit: int = 10) -> list:
-    """Возвращает топ игроков по рейтингу"""
     conn = get_connection()
     c = conn.cursor()
     c.execute("""
@@ -322,7 +353,6 @@ def get_leaderboard(limit: int = 10) -> list:
     ]
 
 def get_user_stats(user_id: int) -> Dict[str, Any]:
-    """Возвращает статистику пользователя"""
     conn = get_connection()
     c = conn.cursor()
     c.execute("SELECT wins, losses, rating, coins FROM users WHERE user_id = ?", (user_id,))
@@ -338,7 +368,6 @@ def get_user_stats(user_id: int) -> Dict[str, Any]:
     return {"wins": 0, "losses": 0, "rating": 1200, "coins": 500}
 
 def get_collection_count(user_id: int) -> int:
-    """Возвращает количество героев в коллекции"""
     conn = get_connection()
     c = conn.cursor()
     c.execute("SELECT COUNT(*) FROM collection WHERE user_id = ?", (user_id,))
@@ -347,7 +376,6 @@ def get_collection_count(user_id: int) -> int:
     return row[0] if row else 0
 
 def get_heroes_by_rarity(user_id: int) -> Dict[str, int]:
-    """Возвращает количество героев по редкости"""
     conn = get_connection()
     c = conn.cursor()
     c.execute("SELECT hero_data FROM collection WHERE user_id = ?", (user_id,))
@@ -366,12 +394,10 @@ def get_heroes_by_rarity(user_id: int) -> Dict[str, int]:
     return result
 
 def get_card_by_number(user_id: int, number: int) -> Optional[Dict]:
-    """Получает карту по номеру"""
     conn = get_connection()
     c = conn.cursor()
-    
     c.execute("""
-        SELECT hero_data, hero_key, card_number 
+        SELECT hero_data, hero_key, card_number, duplicates 
         FROM collection 
         WHERE user_id = ? AND card_number = ?
     """, (user_id, number))
@@ -381,6 +407,7 @@ def get_card_by_number(user_id: int, number: int) -> Optional[Dict]:
         hero = json.loads(row[0])
         hero['card_number'] = row[2] or 0
         hero['hero_key'] = row[1]
+        hero['duplicates'] = row[3] or 1
         return hero
     return None
 
@@ -415,7 +442,6 @@ def reset_user_data(user_id: int) -> None:
 # ==================== ФУНКЦИИ ДЛЯ ДРУЗЕЙ ====================
 
 def add_friend(user_id: int, friend_id: int) -> bool:
-    """Добавляет друга в список"""
     if user_id == friend_id:
         return False
     
@@ -438,7 +464,6 @@ def add_friend(user_id: int, friend_id: int) -> bool:
         conn.close()
 
 def remove_friend(user_id: int, friend_id: int) -> bool:
-    """Удаляет друга из списка"""
     conn = get_connection()
     c = conn.cursor()
     try:
@@ -458,7 +483,6 @@ def remove_friend(user_id: int, friend_id: int) -> bool:
         conn.close()
 
 def get_friends(user_id: int) -> list:
-    """Возвращает список друзей пользователя"""
     conn = get_connection()
     c = conn.cursor()
     c.execute("SELECT friend_id FROM friends WHERE user_id = ?", (user_id,))
@@ -467,7 +491,6 @@ def get_friends(user_id: int) -> list:
     return [row[0] for row in rows]
 
 def is_friend(user_id: int, friend_id: int) -> bool:
-    """Проверяет, являются ли пользователи друзьями"""
     conn = get_connection()
     c = conn.cursor()
     c.execute(

@@ -1,6 +1,6 @@
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import ContextTypes
-from ..database import get_collection
+from ..database import get_collection_with_duplicates
 from ..models.hero import HEROES_BY_NUMBER, get_total_heroes
 from ..utils.image_generator import create_hero_card
 import logging
@@ -28,14 +28,14 @@ async def show_album(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
         total_heroes = get_total_heroes()
         total_pages = (total_heroes - 1) // CARDS_PER_PAGE + 1
         
-        collection = get_collection(user_id)
+        collection = get_collection_with_duplicates(user_id)
         print(f"📊 Коллекция пользователя {user_id}: {len(collection)} карт")
         
-        collected_numbers = set()
-        for hero in collection.values():
+        collected_numbers = {}
+        for hero in collection:
             number = hero.get('card_number', 0)
             if number > 0:
-                collected_numbers.add(number)
+                collected_numbers[number] = hero.get('duplicates', 1)
         
         print(f"📊 Всего выбито: {len(collected_numbers)}/{total_heroes}")
         
@@ -52,8 +52,14 @@ async def show_album(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
             if i < len(sorted_heroes):
                 number, hero = sorted_heroes[i]
                 is_collected = number in collected_numbers
+                duplicates = collected_numbers.get(number, 0)
                 
-                status = "✅" if is_collected else "❌"
+                if is_collected:
+                    status = "✅"
+                    if duplicates > 1:
+                        status = f"🔄 x{duplicates}"
+                else:
+                    status = "❌"
                 
                 rarity_emoji = {
                     "легендарный": "👑",
@@ -63,8 +69,8 @@ async def show_album(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
                 }.get(hero.get('rarity', 'обычный'), "📜")
                 
                 name = hero.get('name', 'Неизвестный')
-                if len(name) > 20:
-                    name = name[:18] + ".."
+                if len(name) > 18:
+                    name = name[:16] + ".."
                 
                 button_text = f"{status} {number:03d}. {rarity_emoji} {name}"
                 callback_data = f"album_card_{number}"
@@ -186,7 +192,7 @@ async def show_card_by_number(update: Update, context: ContextTypes.DEFAULT_TYPE
         number = int(query.data.split("_")[2])
         print(f"🔍 Номер карты: {number}")
         
-        # БЕРЁМ ГЕРОЯ ИЗ hero.py ПО НОМЕРУ (НЕ ИЗ БД!)
+        # БЕРЁМ ГЕРОЯ ИЗ hero.py ПО НОМЕРУ
         hero_info = HEROES_BY_NUMBER.get(number)
         
         if not hero_info:
@@ -196,15 +202,17 @@ async def show_card_by_number(update: Update, context: ContextTypes.DEFAULT_TYPE
             )
             return
         
-        # БЕРЕМ ОПИСАНИЕ ИЗ hero.py (НЕ ИЗ БД!)
+        # БЕРЕМ ОПИСАНИЕ ИЗ hero.py
         description = hero_info.get("description", "⚠️ Описание отсутствует")
         
-        # Проверяем, есть ли карта в коллекции (только для статуса)
-        collection = get_collection(user_id)
+        # Проверяем, есть ли карта в коллекции
+        collection = get_collection_with_duplicates(user_id)
         card = None
-        for hero in collection.values():
+        duplicates = 0
+        for hero in collection:
             if hero.get('card_number', 0) == number:
                 card = hero
+                duplicates = hero.get('duplicates', 1)
                 break
         
         if card:
@@ -220,12 +228,16 @@ async def show_card_by_number(update: Update, context: ContextTypes.DEFAULT_TYPE
                     image_data = image_bytes
                     print(f"✅ Карточка создана")
                 
+                duplicate_text = ""
+                if duplicates > 1:
+                    duplicate_text = f"\n🔄 Дубликатов: {duplicates} шт."
+                
                 caption = (
                     f"✅ **{hero_info['name']}**\n"
                     f"🆔 № {number:03d}\n"
                     f"✍️ {hero_info['author']}\n"
                     f"📚 {hero_info['book']}\n"
-                    f"⭐ {hero_info.get('rarity', 'обычный').upper()}\n\n"
+                    f"⭐ {hero_info.get('rarity', 'обычный').upper()}{duplicate_text}\n\n"
                     f"📝 *Описание:*\n{description}\n\n"
                     "🎉 Эта карта есть в вашем альбоме!"
                 )
